@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "files-custom",
+	"version": "0.1.0",
+	"title": "Files Custom",
+	"description": "A customized Files pane for a session: browsing, previews, uploads, and a per-file menu to rename, download and delete files.",
+	"icon": "folder_open",
+	"requires": ["pi.files"]
+}
