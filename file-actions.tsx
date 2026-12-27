@@ -220,6 +220,7 @@ export function FileMenu({ entry, actions }: { readonly entry: FileEntry; readon
 						// A press or a key on the menu is not one on its row: the row neither opens nor takes it. Only plain
 						// keys stop here: a chord goes on to the page's commands.
 						onClick={(event) => event.stopPropagation()}
+						onDoubleClick={(event) => event.stopPropagation()}
 						onKeyDown={(event) => {
 							if (!event.altKey && !event.ctrlKey && !event.metaKey) event.stopPropagation();
 						}}
@@ -230,7 +231,13 @@ export function FileMenu({ entry, actions }: { readonly entry: FileEntry; readon
 			</Menu.Trigger>
 			<Menu.Portal>
 				<Menu.Positioner align="end" sideOffset={4}>
-					<Menu.Popup>
+					<Menu.Popup
+						// The popup is a DOM portal but still a child of this row in the React tree: a press on an item would
+						// bubble to the row and open the file in the File pane. The menu's own events stop here.
+						onClick={(event) => event.stopPropagation()}
+						onDoubleClick={(event) => event.stopPropagation()}
+						onPointerDown={(event) => event.stopPropagation()}
+					>
 						{actions.canEdit ? (
 							<Menu.Item
 								data-files-custom-rename={entry.path}
