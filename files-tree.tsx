@@ -6,19 +6,21 @@
 // or a link a tap opens (`onOpen`: the pane opens it where it
 // leads); a folder a tap expands. Each entry's row drags as a mention of it (`FileMention`, labelled by its name, a
 // folder's ending in a slash; its full path as the drag's text): dropped on a conversation's view it goes into the
-// composer as its chip (`AttachDrop`). Where the reader may upload (`Sending`), each folder row has a menu with "Upload
-// here…", and takes files dropped from the device (it highlights while they are over it); files dropped on the tree's
-// free space go to its root. An upload's card stands first under its folder (the root's first in the tree) until it
-// landed. The tree's rows are made of the
-// listings and the uploads under way (grouped by folder once per change), never of how an upload stands: a byte sent
-// renders its card alone (`UploadStates`), not the tree. A failed listing is a row saying why; a tap on it reads the
-// folder again (`refresh`).
+// composer as its chip (`AttachDrop`). Each folder row has a menu (`FolderMenu`): "Upload here…" where the reader may
+// upload (`Sending`), "New folder…" and, for a reader with Use, "Rename…" and "Delete…" of the folder, and takes files
+// dropped from the device (it highlights while they are over it); files dropped on the tree's free space go to its
+// root. An upload's card stands first under its folder (the root's first in the tree) until it landed. The tree's rows
+// are made of the listings and the uploads under way (grouped by folder once per change), never of how an upload
+// stands: a byte sent renders its card alone (`UploadStates`), not the tree. A failed listing is a row saying why; a
+// tap on it reads the folder again (`refresh`).
 
 import { FileTree, IconButton, type IconButtonDensity, Text } from "@earendil-works/elanor-react";
-import { appendedPath, type Context, pathBelow, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { appendedPath, pathBelow, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { mentionPart } from "@earendil-works/pi-roam/v1/mentions";
 import {
+	DeleteIcon,
+	EditIcon,
 	FolderIcon,
 	LinkIcon,
 	Menu,
@@ -31,12 +33,17 @@ import {
 import { dragMentions } from "@earendil-works/pi-roam/v1/web/mentions";
 import { createContext, type DragEvent, type ReactNode, use, useCallback, useMemo, useState } from "react";
 import type { FileEntry } from "./contract.ts";
-import { ActionNotice, type FileActions, type FileChange, FileMenu, useFileActions } from "./file-actions.tsx";
+import {
+	ActionNotice,
+	type FileActions,
+	type FileActionsState,
+	FileMenu,
+	NewFolderItem,
+} from "./file-actions.tsx";
 import { FileMention } from "./file-mention.ts";
 import styles from "./files.module.css";
-import { type ListingCalls, type Shown, useListings } from "./folders.ts";
-import type { FilesAccess } from "./machine-files.ts";
-import { baseMessages as messages } from "./messages.ts";
+import type { ListingCalls, Shown } from "./folders.ts";
+import { baseMessages as messages, messages as customMessages } from "./messages.ts";
 import { type UploadActions, UploadCard } from "./upload-card.tsx";
 import type { Sending, Upload, UploadState } from "./uploads.ts";
 
@@ -71,50 +78,35 @@ type TreeNode =
 export function FilesTree({
 	workspace,
 	machine,
-	files,
 	root,
 	sending,
 	expanded,
 	current,
-	canEdit,
+	shown,
+	fileActions,
 	onExpanded,
 	onOpen,
 	onKeep,
-	fileChanged,
 }: {
 	readonly workspace: WorkspaceId;
 	readonly machine: MachineId;
-	/** The machine's files as the reader holds them: the tree's downloads go through `Files.download`. */
-	readonly files: FilesAccess;
 	readonly root: string;
-	/** None: nothing uploads here (no folder menu, no drop). */
+	/** None: nothing uploads here (no folder drop, no "Upload here…"). */
 	readonly sending: Sending | undefined;
 	readonly expanded: readonly string[];
 	/** The open file's path: the tree's current row. */
 	readonly current: string | undefined;
-	/** Whether the reader has Use on the machine: rename and delete are offered only then. */
-	readonly canEdit: boolean;
+	/** The folders shown, as the pane holds their listings: the root, then each expanded folder below it. */
+	readonly shown: readonly Shown[];
+	/** The rows' "…" menus' actions, the sheets and a refused download's words. */
+	readonly fileActions: FileActionsState;
 	readonly onExpanded: (expanded: readonly string[]) => void;
 	readonly onOpen: (entry: FileEntry) => void;
 	readonly onKeep: (entry: FileEntry) => void;
-	/** Tells the pane a file was renamed (its new path) or removed. */
-	readonly fileChanged?: ((change: FileChange) => void) | undefined;
 }) {
 	const { t } = useMessages(messages);
 	// The folder files are dragged over (`null`: none).
 	const [over, setOver] = useState<string | null>(null);
-	const paths = useMemo(() => shownFolders(root, expanded), [root, expanded]);
-	const shown = useListings(workspace, machine, paths, false);
-	// Reads again the listing of `folder` whose entries changed (a rename or a remove of one of its files).
-	const byPath = useMemo(() => new Map(shown.map((each) => [each.path, each])), [shown]);
-	const refresh = useCallback(
-		async (folder: string, ctx: Context) => {
-			const view = byPath.get(folder)?.view;
-			if (view !== undefined && view.kind !== "loading") await view.calls?.refresh({}, ctx);
-		},
-		[byPath],
-	);
-	const fileActions = useFileActions({ workspace, machine, files, canEdit, refresh, changed: fileChanged });
 	const uploads = sending?.uploads;
 	const placed = uploads?.uploads ?? NO_UPLOADS;
 	const byPlace = useMemo(() => byFolder(placed), [placed]);
@@ -235,7 +227,7 @@ function hasFiles(event: DragEvent): boolean {
 }
 
 /** The folders the tree shows: its root, then each expanded folder below it whose folders above it are expanded. */
-function shownFolders(root: string, expanded: readonly string[]): readonly string[] {
+export function shownFolders(root: string, expanded: readonly string[]): readonly string[] {
 	return [root, ...expanded.filter((path) => reached(root, path, expanded))];
 }
 
@@ -367,8 +359,15 @@ function Row({
 				>
 					<FileTree.ItemIcon />
 					<FileTree.ItemLabel className={styles.treeName}>{entry.name}</FileTree.ItemLabel>
-					{onUpload === undefined ? null : (
-						<FolderMenu folder={entry.path} name={entry.name} onUpload={onUpload} />
+					{onUpload === undefined && !fileActions.canEdit ? null : (
+						<FolderMenu
+							folder={entry.path}
+							name={entry.name}
+							onDelete={fileActions.canEdit ? () => fileActions.onDelete(entry) : undefined}
+							onNewFolder={fileActions.canEdit ? fileActions.onNewFolder : undefined}
+							onRename={fileActions.canEdit ? () => fileActions.onRename(entry) : undefined}
+							onUpload={onUpload}
+						/>
 					)}
 				</FileTree.Item>
 			);
@@ -451,22 +450,31 @@ function UploadRow({ upload, actions }: { readonly upload: Upload; readonly acti
 
 /**
  * A folder's menu: "Upload here…" (the device's file picker, its files going into `folder`; none without `onUpload`),
- * then `children`, the pane's own items (its head's: back to the working folder, hidden entries shown or not).
+ * "New folder…" (none without `onNewFolder`), "Rename…" and "Delete…" of the folder itself (none without their
+ * `onRename` and `onDelete`), then `children`, the pane's own items (its head's: back to the working folder, hidden
+ * entries shown or not).
  */
 export function FolderMenu({
 	density = "compact",
 	folder,
 	name,
 	onUpload,
+	onNewFolder,
+	onRename,
+	onDelete,
 	children,
 }: {
 	readonly density?: IconButtonDensity;
 	readonly folder: string;
 	readonly name: string;
 	readonly onUpload?: ((folder: string) => void) | undefined;
+	readonly onNewFolder?: ((folder: string) => void) | undefined;
+	readonly onRename?: (() => void) | undefined;
+	readonly onDelete?: (() => void) | undefined;
 	readonly children?: ReactNode;
 }) {
 	const { t } = useMessages(messages);
+	const { t: own } = useMessages(customMessages);
 	const popup = usePopup();
 	return (
 		<Menu.Root popup={popup}>
@@ -482,6 +490,7 @@ export function FolderMenu({
 						// takes only plain keys (Enter, Space, the arrows, a letter), so only those stop here: a chord goes on to
 						// the page's commands (target §21, "Commands and keys").
 						onClick={(event) => event.stopPropagation()}
+						onDoubleClick={(event) => event.stopPropagation()}
 						onKeyDown={(event) => {
 							if (!event.altKey && !event.ctrlKey && !event.metaKey) event.stopPropagation();
 						}}
@@ -492,7 +501,13 @@ export function FolderMenu({
 			</Menu.Trigger>
 			<Menu.Portal>
 				<Menu.Positioner align="end" sideOffset={4}>
-					<Menu.Popup>
+					<Menu.Popup
+						// The popup is a DOM portal but still a child of its row in the React tree: the menu's own events
+						// stop here, so a press on an item neither expands nor opens the row.
+						onClick={(event) => event.stopPropagation()}
+						onDoubleClick={(event) => event.stopPropagation()}
+						onPointerDown={(event) => event.stopPropagation()}
+					>
 						{onUpload === undefined ? null : (
 							<Menu.Item
 								data-files-upload-here={folder}
@@ -500,6 +515,27 @@ export function FolderMenu({
 								onClick={() => onUpload(folder)}
 							>
 								{t("uploadHere")}
+							</Menu.Item>
+						)}
+						{onNewFolder === undefined ? null : (
+							<NewFolderItem folder={folder} onNewFolder={onNewFolder} />
+						)}
+						{onRename === undefined ? null : (
+							<Menu.Item
+								data-files-custom-rename-folder={folder}
+								icon={<EditIcon />}
+								onClick={onRename}
+							>
+								{own("rename")}
+							</Menu.Item>
+						)}
+						{onDelete === undefined ? null : (
+							<Menu.Item
+								data-files-custom-delete-folder={folder}
+								icon={<DeleteIcon />}
+								onClick={onDelete}
+							>
+								{own("delete")}
 							</Menu.Item>
 						)}
 						{children}

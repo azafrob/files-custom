@@ -3,7 +3,7 @@
 // change holds each folder anew, which the server reads again). More widens the list's window, no read. A failed read
 // is never an empty folder.
 
-import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { type Hold, type PlainAccess, useHeldEach, usePageSlot, useScreenId } from "@earendil-works/pi-roam/v1/web";
 import { createContext, useContext, useMemo, useState } from "react";
@@ -77,6 +77,16 @@ export function usePaneScreen(): string {
 	const entry = useScreenId();
 	const [screen] = useState(() => `${FilesCustomPane.part}:${entry}`);
 	return screen;
+}
+
+/** Reads every shown listing that can be read again (a loading one left out), all at once. */
+export async function refreshListings(shown: readonly Shown[], ctx: Context): Promise<void> {
+	await Promise.all(
+		shown.map(async ({ view }) => {
+			if (view.kind === "loading") return;
+			await view.calls?.refresh({}, ctx);
+		}),
+	);
 }
 
 const LOADING = { kind: "loading" } as const;

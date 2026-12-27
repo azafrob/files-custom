@@ -3,15 +3,17 @@
 A customized copy of Pi Roam's built-in Files pane, as a plugin of its own so modifications survive Pi Roam updates.
 
 It adds a **Files Custom** side pane to a session (the session area's "+" menu). It is the Files pane's tree (desktop)
-and rows (phone) with a per-file "⋯" menu:
+and rows (phone) with:
 
-- **Rename…** — renames the file in its folder through the plugin's `FileEdits` object.
-- **Download** — saves the file through the built-in `Files.download`, like the File pane's Download.
-- **Delete…** — removes the file after a confirm, through `FileEdits.remove`.
+- A **Refresh** button left of the folder head's "⋯" menu that reads every shown folder's listing again.
+- A file's "⋯" menu: **Rename…**, **Download** (through the built-in `Files.download`), **Delete…**.
+- A folder's "⋯" menu (hover on a folder row on desktop, the row's button on phone; the folder at the crumbs too):
+  **Upload here…**, **New folder…**, **Rename…**, **Delete…** (the folder with all its content).
 
-Rename and Delete need Use on the machine; a reader with Read alone sees Download only. Both refuse folders, links and
-anything but a regular file, and Rename refuses a name already taken in the folder. Folders keep the built-in folder
-menu (Upload here…, Working folder, Show hidden files).
+Rename, Delete and New folder go through the plugin's `FileEdits` object (rename, remove, createFolder) and need Use
+on the machine; a reader with Read alone sees Download only on files and no folder actions. Folders are renamed and
+removed with all their content (never the root folder; a name already taken is refused, never replaced). Folders keep
+the built-in folder menu items (Upload here…, Working folder, Show hidden files).
 
 The built-in Files plugin stays on and keeps doing the rest (reading, listings, uploads, downloads, file mentions,
 attachments, viewers and the File pane); this plugin only adds the pane and the two edit operations.

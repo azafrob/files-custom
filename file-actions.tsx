@@ -1,13 +1,15 @@
-// The file operations the Files Custom pane adds on top of browsing: a file's "…" menu (Rename…, Download, Delete…),
-// the rename sheet and the delete confirm. Rename and delete go through the plugin's `FileEdits` object (rename,
-// remove), refused for a reader without Use on the machine; Download goes through the built-in `Files.download`, like
-// the File pane's own Download. Read alone sees only Download in the menu.
+// The file and folder operations the Files Custom pane adds on top of browsing: a file's "…" menu (Rename…,
+// Download, Delete…), a folder's "…" menu (New folder…, Rename…, Delete…), the rename and new-folder sheets and the
+// delete confirm. Rename, delete and new folder go through the plugin's `FileEdits` object (rename, remove,
+// createFolder), refused for a reader without Use on the machine; Download goes through the built-in `Files.download`,
+// like the File pane's own Download. Read alone sees only Download in a file's menu and no folder menu.
 
 import { Button, IconButton, Stack, Text } from "@earendil-works/elanor-react";
 import { type Context, parentPath, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import {
 	ActionRow,
+	AddIcon,
 	ConfirmSheet,
 	DeleteIcon,
 	DownloadIcon,
@@ -34,15 +36,24 @@ import { baseMessages, messages } from "./messages.ts";
 /** What the pane calls of `FileEdits`: its methods, every one plain. */
 type Edits = PlainAccess<typeof FileEdits>;
 
-/** The per-file actions a row's "…" menu offers (see the file's head). */
+/** The per-file and per-folder actions a row's "…" menu offers (see the file's head). */
 export type FileActions = {
-	/** Whether the reader may rename and delete files (Use on the machine): download is offered either way. */
+	/** Whether the reader may rename, delete and create folders (Use on the machine): download is offered either way. */
 	readonly canEdit: boolean;
 	readonly onRename: (entry: FileEntry) => void;
 	readonly onDownload: (entry: FileEntry) => void;
 	readonly onDelete: (entry: FileEntry) => void;
+	/** Opens the new-folder sheet for folder `folder`. */
+	readonly onNewFolder: (folder: string) => void;
 	/** Opens the row's one sheet with the same actions (a phone row's "…" button). */
 	readonly onMenu: (entry: FileEntry) => void;
+};
+
+/** What `useFileActions` answers: the row menus' actions, the sheets it draws and a refused download's words. */
+export type FileActionsState = {
+	readonly actions: FileActions;
+	readonly dialogs: ReactNode;
+	readonly notice: string | undefined;
 };
 
 /** What changed of a file: renamed from `from` to `to` (new full path), or removed (`to` left out). */
@@ -53,6 +64,9 @@ const NO_READ = [] as const;
 
 /** The one sheet id of the rename sheet (`useSheet`). */
 const RENAME = "rename";
+
+/** The one sheet id of the new-folder sheet (`useSheet`). */
+const CREATE = "create";
 
 /** The one sheet id of the actions sheet of a phone row's "…" (`useSheet`). */
 const MENU = "menu";
@@ -77,7 +91,7 @@ export function useFileActions({
 	readonly canEdit: boolean;
 	readonly refresh: (folder: string, ctx: Context) => Promise<void> | void;
 	readonly changed?: ((change: FileChange) => void) | undefined;
-}): { readonly actions: FileActions; readonly dialogs: ReactNode; readonly notice: string | undefined } {
+}): FileActionsState {
 	const { t: own } = useMessages(messages);
 	const hold = useHeld(FileEdits, { workspace, machine }, NO_READ);
 	const edits = hold.kind === "ready" ? hold.held.plain : undefined;
@@ -85,11 +99,19 @@ export function useFileActions({
 	const sheet = useSheet();
 	const [renaming, setRenaming] = useState<FileEntry>();
 	const [deleting, setDeleting] = useState<FileEntry>();
+	const [creating, setCreating] = useState<string>();
 	const [menuFor, setMenuFor] = useState<FileEntry>();
 	const openRename = useCallback(
 		(entry: FileEntry) => {
 			setRenaming(entry);
 			sheet.open(RENAME, { ended: () => setRenaming(undefined) });
+		},
+		[sheet.open],
+	);
+	const openCreate = useCallback(
+		(folder: string) => {
+			setCreating(folder);
+			sheet.open(CREATE, { ended: () => setCreating(undefined) });
 		},
 		[sheet.open],
 	);
@@ -124,6 +146,9 @@ export function useFileActions({
 		onDelete: (entry) => {
 			if (mayEdit) openDelete(entry);
 		},
+		onNewFolder: (folder) => {
+			if (mayEdit) openCreate(folder);
+		},
 		onMenu: openMenu,
 	};
 	const dialogs = (
@@ -131,6 +156,18 @@ export function useFileActions({
 			{sheet.isOpen(MENU) && menuFor !== undefined ? (
 				<SheetFrame onClose={sheet.close} title={menuFor.name}>
 					<RowList>
+						{actions.canEdit && menuFor.kind === "directory" ? (
+							<ActionRow
+								Icon={AddIcon}
+								data={{ "data-files-custom-new-folder": menuFor.path }}
+								label={own("newFolder")}
+								onChoose={() => {
+									const folder = menuFor.path;
+									sheet.close();
+									openCreate(folder);
+								}}
+							/>
+						) : null}
 						{actions.canEdit ? (
 							<ActionRow
 								Icon={EditIcon}
@@ -143,16 +180,18 @@ export function useFileActions({
 								}}
 							/>
 						) : null}
-						<ActionRow
-							Icon={DownloadIcon}
-							data={{ "data-files-custom-download": menuFor.path }}
-							label={own("download")}
-							onChoose={() => {
-								const entry = menuFor;
-								sheet.close();
-								download(entry);
-							}}
-						/>
+						{menuFor.kind === "directory" ? null : (
+							<ActionRow
+								Icon={DownloadIcon}
+								data={{ "data-files-custom-download": menuFor.path }}
+								label={own("download")}
+								onChoose={() => {
+									const entry = menuFor;
+									sheet.close();
+									download(entry);
+								}}
+							/>
+						)}
 						{actions.canEdit ? (
 							<ActionRow
 								Icon={DeleteIcon}
@@ -171,14 +210,34 @@ export function useFileActions({
 			) : null}
 			{sheet.isOpen(RENAME) && renaming !== undefined && edits !== undefined ? (
 				<SheetFrame onClose={sheet.close} title={own("renameTitle", renaming.name)}>
-					<RenameForm
+					<NameForm
+						act={own("renameAct")}
 						edits={edits}
-						entry={renaming}
+						initial={renaming.name}
+						kind="rename"
+						label={own("renameLabel")}
 						onClose={sheet.close}
 						onSaved={async (name, ctx) => {
 							const { path } = await edits.rename({ path: renaming.path, name }, ctx);
 							await refresh(parentPath(renaming.path) ?? "", ctx);
 							changed?.({ from: renaming, to: path });
+						}}
+						sameAs={renaming.name}
+					/>
+				</SheetFrame>
+			) : null}
+			{sheet.isOpen(CREATE) && creating !== undefined && edits !== undefined ? (
+				<SheetFrame onClose={sheet.close} title={own("newFolderTitle")}>
+					<NameForm
+						act={own("newFolderAct")}
+						edits={edits}
+						initial=""
+						kind="new-folder"
+						label={own("newFolderLabel")}
+						onClose={sheet.close}
+						onSaved={async (name, ctx) => {
+							await edits.createFolder({ path: creating, name }, ctx);
+							await refresh(creating, ctx);
 						}}
 					/>
 				</SheetFrame>
@@ -193,13 +252,37 @@ export function useFileActions({
 						await refresh(parentPath(deleting.path) ?? "", ctx);
 						changed?.({ from: deleting });
 					}}
-					text={own("deleteText", deleting.name)}
+					text={
+						deleting.kind === "directory"
+							? own("deleteFolderText", deleting.name)
+							: own("deleteText", deleting.name)
+					}
 					title={own("deleteTitle", deleting.name)}
 				/>
 			) : null}
 		</>
 	);
 	return { actions, dialogs, notice: downloads.error };
+}
+
+/** A folder menu's "New folder…" item, opening the new-folder sheet for `folder` (also on a phone's listing menu). */
+export function NewFolderItem({
+	folder,
+	onNewFolder,
+}: {
+	readonly folder: string;
+	readonly onNewFolder: (folder: string) => void;
+}) {
+	const { t: own } = useMessages(messages);
+	return (
+		<Menu.Item
+			data-files-custom-new-folder={folder}
+			icon={<AddIcon />}
+			onClick={() => onNewFolder(folder)}
+		>
+			{own("newFolder")}
+		</Menu.Item>
+	);
 }
 
 /** A file's "…" menu on a desktop tree row: Rename…, Download, and Delete… for a reader with Use. */
@@ -270,24 +353,36 @@ export function FileMenu({ entry, actions }: { readonly entry: FileEntry; readon
 	);
 }
 
-/** The rename sheet's content: a text field with the file's current name, and Rename. */
-function RenameForm({
-	entry,
+/**
+ * The rename and new-folder sheets' content: a text field with the current name (none for a new folder, and with
+ * `sameAs` a rename to the name it has is blocked), and the sheet's act.
+ */
+function NameForm({
+	kind,
+	initial,
+	label,
+	act,
+	sameAs,
 	edits,
 	onSaved,
 	onClose,
 }: {
-	readonly entry: FileEntry;
+	readonly kind: "rename" | "new-folder";
+	readonly initial: string;
+	readonly label: string;
+	readonly act: string;
+	/** A rename's current name: typing it changes nothing, so it is blocked; none for a new folder. */
+	readonly sameAs?: string | undefined;
 	readonly edits: Edits;
 	readonly onSaved: (name: string, ctx: Context) => Promise<void>;
 	readonly onClose: () => void;
 }) {
 	const { t: own } = useMessages(messages);
 	const action = useAction(edits);
-	const [name, setName] = useState(entry.name);
+	const [name, setName] = useState(initial);
 	const wanted = name.trim();
 	const problem = nameProblem(wanted);
-	const unchanged = wanted === entry.name;
+	const unchanged = sameAs !== undefined && wanted === sameAs;
 	const blocked = problem !== undefined || unchanged || action.pending;
 	const submit = () => {
 		if (blocked) return;
@@ -301,8 +396,12 @@ function RenameForm({
 			<RowList>
 				<InputRow
 					autoFocus
-					data={{ "data-files-custom-rename-input": "" }}
-					label={own("renameLabel")}
+					data={
+						kind === "rename"
+							? { "data-files-custom-rename-input": "" }
+							: { "data-files-custom-new-folder-input": "" }
+					}
+					label={label}
 					onChange={setName}
 					onSubmit={submit}
 					value={name}
@@ -311,12 +410,14 @@ function RenameForm({
 			{problem === undefined ? null : <ErrorLine text={own(problem)} />}
 			<div>
 				<Button
-					data-files-custom-rename-save=""
+					{...(kind === "rename"
+						? { "data-files-custom-rename-save": "" }
+						: { "data-files-custom-new-folder-save": "" })}
 					disabled={blocked}
 					pending={action.pending}
 					onClick={submit}
 				>
-					{own("renameAct")}
+					{act}
 				</Button>
 			</div>
 			<ErrorLine text={action.error} />

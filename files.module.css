@@ -61,6 +61,11 @@
 	flex: 1;
 }
 
+/* The head's refresh button keeps its own width beside the crumbs and the menu. */
+.refresh {
+	flex: none;
+}
+
 .folderMenu {
 	flex: none;
 	opacity: 0;

@@ -1,13 +1,12 @@
 // The Files pane's folder on a phone: one folder at a time as rows, in the pickers' look (`ChoiceRow`): where the reader
 // may upload (`Sending`), "Upload here…" first (the device's file picker) and the uploads into this folder as cards;
 // then its entries (a folder with its ›, a
-// link, a file), a tap opening each where it leads (`onOpen`: a folder a step, a file in the File pane's pending tab), More while the
-// list goes on; loading, an empty folder and a failure (with Retry) as notes. The entries are the folder's
-// `FolderListing` (`useListings`), drawn by a part of their own that an upload's progress doesn't render.
+// link, a file), a tap opening each where it leads (`onOpen`: a folder a step, a file in the File pane's pending tab), a
+// file's or folder's "…" opening its action sheet (rename, download, delete, new folder), More while the list goes on;
+// loading, an empty folder and a failure (with Retry) as notes. The entries are the folder's `FolderListing`, held by
+// the pane (`useListings`), drawn by a part of their own that an upload's progress doesn't render.
 
 import { Button, Stack, Text } from "@earendil-works/elanor-react";
-import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
-import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import {
 	ChevronRightIcon,
 	ChoiceRow,
@@ -19,52 +18,32 @@ import {
 	useAction,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import { memo, useCallback, useMemo } from "react";
+import { memo } from "react";
 import type { FileEntry, FolderEntry } from "./contract.ts";
-import { ActionNotice, type FileActions, type FileChange, useFileActions } from "./file-actions.tsx";
+import { ActionNotice, type FileActions, type FileActionsState } from "./file-actions.tsx";
 import styles from "./files.module.css";
-import { type Shown, useListings } from "./folders.ts";
-import type { FilesAccess } from "./machine-files.ts";
+import type { Shown } from "./folders.ts";
 import { baseMessages as messages } from "./messages.ts";
 import { UploadCard } from "./upload-card.tsx";
 import type { Sending } from "./uploads.ts";
 
-/** Folder `folder` of machine `machine` from `workspace` as rows (see the file's head). */
+/** Folder `folder` as rows (see the file's head). */
 export function FilesRows({
-	workspace,
-	machine,
-	files,
 	folder,
 	sending,
-	canEdit,
+	shown,
+	fileActions,
 	onOpen,
-	fileChanged,
 }: {
-	readonly workspace: WorkspaceId;
-	readonly machine: MachineId;
-	/** The machine's files as the reader holds them: the rows' downloads go through `Files.download`. */
-	readonly files: FilesAccess;
 	readonly folder: string;
 	/** None: nothing uploads here. */
 	readonly sending: Sending | undefined;
-	/** Whether the reader has Use on the machine: rename and delete are offered only then. */
-	readonly canEdit: boolean;
+	/** The folder's listing, as the pane holds it. */
+	readonly shown: Shown | undefined;
+	/** The rows' "…" sheets' actions, the sheets and a refused download's words. */
+	readonly fileActions: FileActionsState;
 	readonly onOpen: (entry: FileEntry) => void;
-	/** Tells the pane a file was renamed (its new path) or removed. */
-	readonly fileChanged?: ((change: FileChange) => void) | undefined;
 }) {
-	const paths = useMemo(() => [folder], [folder]);
-	const [shown] = useListings(workspace, machine, paths, false);
-	// Reads again the folder's listing after a rename or a remove of one of its files.
-	const refresh = useCallback(
-		async (changed: string, ctx: Context) => {
-			if (shown === undefined || shown.path !== changed) return;
-			const view = shown.view;
-			if (view.kind !== "loading") await view.calls?.refresh({}, ctx);
-		},
-		[shown],
-	);
-	const fileActions = useFileActions({ workspace, machine, files, canEdit, refresh, changed: fileChanged });
 	return (
 		<Stack align="stretch" data-files-rows="" gap="xxSmall">
 			<ActionNotice text={fileActions.notice} />
@@ -197,9 +176,9 @@ const EntryRow = memo(function EntryRow({
 	readonly onOpen: (entry: FileEntry) => void;
 }) {
 	const { t } = useMessages(messages);
-	// A file's ⋯ opens its actions (`onMenu`: one sheet on a phone): rename, download, delete.
+	// A file's or folder's ⋯ opens its actions (`onMenu`: one sheet on a phone): rename, download, delete, new folder.
 	const more =
-		entry.kind === "file"
+		entry.kind === "file" || (entry.kind === "directory" && actions.canEdit)
 			? {
 					label: t("fileMenu", entry.name),
 					onChoose: () => actions.onMenu(entry),

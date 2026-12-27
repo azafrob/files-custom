@@ -1,7 +1,7 @@
 {
 	"name": "files-custom",
-	"version": "0.1.0",
-	"description": "A customized Files pane for a session: browsing, previews, uploads, and a per-file menu to rename, download and delete files.",
+	"version": "0.2.0",
+	"description": "A customized Files pane for a session: browsing, previews, uploads, refresh, and file and folder menus to rename, download, delete and create folders.",
 	"keywords": [
 		"pi-roam-plugin"
 	],
