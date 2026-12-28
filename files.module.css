@@ -56,7 +56,8 @@
 	background: var(--semantic-color-background-fill-ghost-neutral-hover);
 }
 
-/* A folder's name gives way to its menu, shown while the row is hovered or holds the focus. */
+/* A row's name gives way to its menu, shown while the row is hovered or holds the focus; it fills the row so every
+ * row's menu sits at the end, files and folders alike. */
 .treeName {
 	flex: 1;
 }

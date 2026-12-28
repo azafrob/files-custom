@@ -343,7 +343,7 @@ function Row({
 						onDragStart={onDragStart(entry)}
 					>
 						<FileTree.ItemIcon>{entry.kind === "symlink" ? <LinkIcon /> : undefined}</FileTree.ItemIcon>
-						<FileTree.ItemLabel>{entry.name}</FileTree.ItemLabel>
+						<FileTree.ItemLabel className={styles.treeName}>{entry.name}</FileTree.ItemLabel>
 						{entry.kind === "file" ? <FileMenu actions={fileActions} entry={entry} /> : null}
 					</FileTree.Item>
 				);
