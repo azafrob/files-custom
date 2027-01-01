@@ -82,9 +82,11 @@
 	padding-block-end: 0;
 }
 
+/* As wide as the bar leaves, so its buttons sit at the end: a text is otherwise no wider than a line reads well. */
 .selected {
 	flex: 1;
 	min-inline-size: 0;
+	max-inline-size: none;
 }
 
 /* A row's name gives way to its menu, shown while the row is hovered or holds the focus; it fills the row so every

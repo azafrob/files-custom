@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.2]
+
+- Fixed: in a wide pane the selection bar's buttons stopped short of the right end.
+
 ## [0.3.1]
 
 - Fixed: the selection's bar rose by a few pixels as the list reached its end, and dropped again on the way back.
