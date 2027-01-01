@@ -134,4 +134,23 @@ it("moves, mentions, uploads and downloads in a session", { skip: BROWSER_SKIP }
 		names.trim(),
 		"dir/ dir/a.txt dir/album/ dir/album/deep/ dir/album/deep/two.txt dir/album/one.txt dir/b.txt dir/loose.txt",
 	);
+
+	// The selection's bar stays at the pane's bottom edge wherever a long list is scrolled, its very end too.
+	for (let count = 0; count < 60; count++) await writeFile(join(work, `z${count}.txt`), "");
+	await browser.click("[data-files-custom-refresh]");
+	await browser.wait(`document.querySelector('${row("z59.txt")}') !== null`);
+	const at = await middle(row("c.txt"));
+	for (const type of ["mousePressed", "mouseReleased"])
+		await browser.call("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1, modifiers: 2 });
+	await browser.wait(`document.querySelector("[data-files-custom-selection]") !== null`);
+	const gaps = await browser.evaluate<number[]>(`(() => {
+		const bar = document.querySelector("[data-files-custom-selection]");
+		let pane = bar.parentElement;
+		while (getComputedStyle(pane).overflowY !== "auto") pane = pane.parentElement;
+		return [0, 50, pane.scrollHeight].map((top) => {
+			pane.scrollTop = top;
+			return pane.getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom;
+		});
+	})()`);
+	assert.deepEqual(gaps, [0, 0, 0]);
 });

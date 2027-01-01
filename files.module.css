@@ -75,6 +75,13 @@
 	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
 }
 
+/* A sticky bar stops at its tree's end: with room below it, the tree's own and the side pane's, it would rise by as
+ * much as the scroll ends and drop again as it leaves. So with a bar the tree reaches the bottom of what scrolls. */
+.tree:has(> .selection) {
+	margin-block-end: calc(-1 * var(--semantic-dimension-space-padding-small));
+	padding-block-end: 0;
+}
+
 .selected {
 	flex: 1;
 	min-inline-size: 0;

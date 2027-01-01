@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.1]
+
+- Fixed: the selection's bar rose by a few pixels as the list reached its end, and dropped again on the way back.
+
 ## [0.3.0]
 
 - Folders download as .zip, from their "⋯" menus; a selection as one .zip.
