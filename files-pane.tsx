@@ -20,12 +20,14 @@
 //   the tree's current row.
 // - The folder head's refresh button (a step above the listing's menu) reads every shown folder's listing again; the
 //   folder menu at the crumbs adds "New folder…" and, on a phone the listing's menu too.
-// - Uploads (`useUploads`, their bytes through `send.ts`): on a desktop a drop from the device onto a folder's row (it
-//   highlights) or onto the tree's free space (its root), and every folder's menu "Upload here…"; on a phone "Upload
-//   here…" first in the folder. Each upload a card under its folder until it landed; the server reads a folder again
+// - Uploads (`useUploads`, their bytes through `send.ts`): on a desktop a drop of files or folders from the device onto
+//   a row (its folder highlights) or onto the tree's free space (its root), and every folder's menu "Upload here…"; on
+//   a phone "Upload here…" first in the folder. Each upload a card under its folder until it landed; the server reads a folder again
 //   when an upload landed in it (its `FolderListing`), and the spot shown when it names the file (`FileShown`).
-//   Each folder row's and the folder's own menu also offers rename and delete (a folder goes with all its content) and
-//   "New folder…" for a reader with Use (the file actions the pane holds, `useFileActions`).
+//   Each folder row's menu also offers rename and delete (a folder goes with all its content) and "New folder…" for a
+//   reader with Use, and "Download as .zip" for anyone (the file actions the pane holds, `useFileActions`).
+// - On a desktop several entries are selected with Ctrl, Cmd and Shift (`selection.tsx`), downloaded as one .zip or
+//   deleted from the selection's bar, and moved by dragging them onto a folder or the crumbs' parent (`drops.ts`).
 // - Hidden entries (dotfiles but a project's own, `hidden-names.ts`) are left out until the folder menu at the crumbs
 //   shows them (`hidden-files.tsx`: one choice for every listing on the page, the pickers' too).
 // The tree's open folders, its root and its current row stay while the pane moves between its spots; each folder shown
@@ -51,23 +53,26 @@ import {
 	useNarrowViewport,
 	type ViewRoute,
 } from "@earendil-works/pi-roam/v1/web";
+import { FilePane } from "@earendil-works/pi-roam/v1/web/files";
 import { usePaneShown } from "@earendil-works/pi-roam/v1/web/layout";
 import { ConversationPicker } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type SidePartProps, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Failure, HeldPart, Spot } from "./answer.tsx";
 import type { FileEntry, FilesReach, HomeRead } from "./contract.ts";
-import { FilePane } from "@earendil-works/pi-roam/v1/web/files";
 import { PaneCrumbs } from "./crumbs.tsx";
+import type { Dropped } from "./dropped.ts";
+import { useDrops } from "./drops.ts";
 import { useFailureText } from "./failure-text.ts";
-import { type FileChange, NewFolderItem, useFileActions } from "./file-actions.tsx";
+import { DownloadZipItem, type FileChange, NewFolderItem, useFileActions } from "./file-actions.tsx";
 import styles from "./files.module.css";
 import { FilesRows } from "./files-rows.tsx";
 import { FilesTree, FolderMenu, shownFolders } from "./files-tree.tsx";
-import { PaneScreen, refreshListings, useListings, usePaneScreen } from "./folders.ts";
+import { PaneScreen, refreshListings, type Shown, useListings, usePaneScreen } from "./folders.ts";
 import { HiddenMenu, ShowHiddenItem } from "./hidden-files.tsx";
 import { type FilesAccess, HOME_ACCESS, useMachineFiles } from "./machine-files.ts";
-import { baseMessages as messages, messages as customMessages } from "./messages.ts";
+import { messages as customMessages, baseMessages as messages } from "./messages.ts";
+import { strictlyBelow } from "./paths.ts";
 import type { FilesSpot, FilesView } from "./spot.ts";
 import { useSpotMemory } from "./spot-memory.ts";
 import { ConversationStart, type FilesStart } from "./start.tsx";
@@ -307,7 +312,16 @@ function Browser({
 	const onStart = useCallback(() => start("step"), [start]);
 	const leave = useCallback(() => start("refused"), [start]);
 	const narrow = useNarrowViewport();
-	const uploads = useUploads(files);
+	// The listings the pane shows now, for a change to read again those it touched.
+	const listings = useRef<readonly Shown[]>([]);
+	const onListed = useCallback((shown: readonly Shown[]) => {
+		listings.current = shown;
+	}, []);
+	const refresh = useCallback(async (folder: string, ctx: Context) => {
+		const view = listings.current.find(({ path }) => path === folder)?.view;
+		if (view !== undefined && view.kind !== "loading") await view.calls?.refresh({}, ctx);
+	}, []);
+	const uploads = useUploads(files, refresh);
 	// A link's lookup, the latest press winning: a press while one is out goes at once (`overlap`).
 	const { overlap } = useAction(files);
 	const [expanded, setExpanded] = useState<readonly string[]>([]);
@@ -319,7 +333,7 @@ function Browser({
 	const target = useRef<string | undefined>(undefined);
 	// An upload's folder opens in the tree: its card shows under it.
 	const upload = useCallback(
-		(picked: readonly File[], folder: string) => {
+		(picked: Dropped, folder: string) => {
 			uploads.start(picked, folder);
 			setExpanded((shown) => (shown.includes(folder) ? shown : [...shown, folder]));
 		},
@@ -338,8 +352,8 @@ function Browser({
 		},
 		[onFile],
 	);
-	// A renamed or removed entry (file or folder): the tree's current row, its expanded folders and the pane's spot
-	// follow a rename below the entry, and a removed entry drops its expanded folders; a spot naming it or below it
+	// A renamed, moved or removed entry (file or folder): the tree's current row, its expanded folders and the pane's spot
+	// follow a rename or a move below the entry, and a removed entry drops its expanded folders; a spot naming it or below it
 	// leaves for the folder above.
 	const fileChanged = useCallback(
 		(change: FileChange) => {
@@ -412,7 +426,7 @@ function Browser({
 					onChange={(event) => {
 						const folder = target.current ?? kept;
 						target.current = undefined;
-						if (folder !== undefined) upload([...(event.target.files ?? [])], folder);
+						if (folder !== undefined) upload({ files: [...(event.target.files ?? [])], folders: [] }, folder);
 						event.target.value = "";
 					}}
 					ref={input}
@@ -432,6 +446,8 @@ function Browser({
 							entry={entry}
 							fileChanged={fileChanged}
 							files={files}
+							onListed={onListed}
+							refresh={refresh}
 							go={onFolder}
 							home={home}
 							machine={machine}
@@ -449,6 +465,8 @@ function Browser({
 							expanded={expanded}
 							fileChanged={fileChanged}
 							files={files}
+							onListed={onListed}
+							refresh={refresh}
 							go={onFolder}
 							home={home}
 							kept={kept}
@@ -484,8 +502,12 @@ type SpotProps = {
 	readonly files: FilesAccess;
 	/** Whether the reader has Use on the machine: per-file rename and delete are offered only then. */
 	readonly canEdit: boolean;
-	/** Tells the pane a file was renamed (its new path) or removed. */
+	/** Tells the pane an entry was renamed or moved (its new path) or removed. */
 	readonly fileChanged: (change: FileChange) => void;
+	/** Tells the pane the listings shown. */
+	readonly onListed: (shown: readonly Shown[]) => void;
+	/** Reads folder `folder` again when it is shown. */
+	readonly refresh: (folder: string, ctx: Context) => Promise<void>;
 	/** What the spot names, as the server placed it (its links followed). */
 	readonly entry: FileEntry;
 	readonly home: string;
@@ -509,6 +531,8 @@ function PhoneSpot({
 	files,
 	canEdit,
 	fileChanged,
+	onListed,
+	refresh,
 	entry,
 	home,
 	folders,
@@ -524,13 +548,7 @@ function PhoneSpot({
 	useEffect(() => onRoot(folder), [folder, onRoot]);
 	const paths = useMemo(() => [folder], [folder]);
 	const shown = useListings(workspace, machine, paths, false);
-	const refresh = useCallback(
-		async (target: string, ctx: Context) => {
-			const listing = shown.find((each) => each.path === target);
-			if (listing !== undefined && listing.view.kind !== "loading") await listing.view.calls?.refresh({}, ctx);
-		},
-		[shown],
-	);
+	useEffect(() => onListed(shown), [onListed, shown]);
 	const fileActions = useFileActions({ workspace, machine, files, canEdit, refresh, changed: fileChanged });
 	const refreshing = useAction(files);
 	return (
@@ -546,15 +564,12 @@ function PhoneSpot({
 					{fileActions.actions.canEdit ? (
 						<NewFolderItem folder={folder} onNewFolder={fileActions.actions.onNewFolder} />
 					) : null}
+					{fileActions.actions.canArchive ? (
+						<DownloadZipItem folder={folder} onDownload={fileActions.actions.onDownload} />
+					) : null}
 				</HiddenMenu>
 			</div>
-			<FilesRows
-				fileActions={fileActions}
-				folder={folder}
-				onOpen={onOpen}
-				sending={sending}
-				shown={shown[0]}
-			/>
+			<FilesRows fileActions={fileActions} folder={folder} onOpen={onOpen} sending={sending} shown={shown[0]} />
 		</section>
 	);
 }
@@ -566,6 +581,8 @@ function DesktopSpot({
 	files,
 	canEdit,
 	fileChanged,
+	onListed,
+	refresh,
 	entry,
 	home,
 	folders,
@@ -592,19 +609,20 @@ function DesktopSpot({
 	useEffect(() => onRoot(root), [root, onRoot]);
 	const paths = useMemo(() => shownFolders(root, expanded), [root, expanded]);
 	const shown = useListings(workspace, machine, paths, false);
-	const refresh = useCallback(
-		async (folder: string, ctx: Context) => {
-			const listing = shown.find((each) => each.path === folder);
-			if (listing !== undefined && listing.view.kind !== "loading") await listing.view.calls?.refresh({}, ctx);
-		},
-		[shown],
-	);
+	useEffect(() => onListed(shown), [onListed, shown]);
 	const fileActions = useFileActions({ workspace, machine, files, canEdit, refresh, changed: fileChanged });
 	const refreshing = useAction(files);
+	const { actions } = fileActions;
+	const { over, drops } = useDrops({
+		workspace,
+		machine,
+		onFiles: sending?.onFiles,
+		onMove: actions.canEdit ? actions.onMove : undefined,
+	});
 	return (
 		<section className={styles.pane} data-files-path={entry.path}>
 			<div className={styles.head}>
-				<PaneCrumbs folder={root} home={home} onGo={go} top={top} />
+				<PaneCrumbs drops={drops} folder={root} home={home} onGo={go} over={over} top={top} />
 				<RefreshButton
 					onClick={() => void refreshing.run((ctx) => refreshListings(shown, ctx))}
 					pending={refreshing.pending}
@@ -613,7 +631,8 @@ function DesktopSpot({
 					density="default"
 					folder={root}
 					name={root}
-					onNewFolder={fileActions.actions.canEdit ? fileActions.actions.onNewFolder : undefined}
+					onDownload={actions.canArchive ? actions.onDownload : undefined}
+					onNewFolder={actions.canEdit ? actions.onNewFolder : undefined}
 					onUpload={sending?.onUpload}
 				>
 					<StartItem onStart={onStart} />
@@ -622,17 +641,17 @@ function DesktopSpot({
 			</div>
 			<FilesTree
 				current={entry.kind === "directory" ? opened : entry.path}
+				drops={drops}
 				expanded={expanded}
 				fileActions={fileActions}
 				key={root}
-				machine={machine}
 				onExpanded={onExpanded}
 				onKeep={onKeep}
 				onOpen={onOpen}
+				over={over}
 				root={root}
 				sending={sending}
 				shown={shown}
-				workspace={workspace}
 			/>
 		</section>
 	);
@@ -655,11 +674,6 @@ function RefreshButton({ pending, onClick }: { readonly pending: boolean; readon
 			<RefreshIcon />
 		</IconButton>
 	);
-}
-
-/** Whether resolved path `path` is below folder `folder`, not the folder itself. */
-function strictlyBelow(folder: string, path: string): boolean {
-	return (pathBelow(folder, path)?.length ?? 0) > 0;
 }
 
 /**

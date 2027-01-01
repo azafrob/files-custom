@@ -2,7 +2,7 @@
 // may upload (`Sending`), "Upload here…" first (the device's file picker) and the uploads into this folder as cards;
 // then its entries (a folder with its ›, a
 // link, a file), a tap opening each where it leads (`onOpen`: a folder a step, a file in the File pane's pending tab), a
-// file's or folder's "…" opening its action sheet (rename, download, delete, new folder), More while the list goes on;
+// file's, link's or folder's "…" opening its action sheet (rename, download, delete, new folder), More while the list goes on;
 // loading, an empty folder and a failure (with Retry) as notes. The entries are the folder's `FolderListing`, held by
 // the pane (`useListings`), drawn by a part of their own that an upload's progress doesn't render.
 
@@ -46,7 +46,7 @@ export function FilesRows({
 }) {
 	return (
 		<Stack align="stretch" data-files-rows="" gap="xxSmall">
-			<ActionNotice text={fileActions.notice} />
+			<ActionNotice state={fileActions} />
 			{sending === undefined ? null : <Uploading folder={folder} sending={sending} />}
 			{shown === undefined ? null : <Entries actions={fileActions.actions} onOpen={onOpen} shown={shown} />}
 			{fileActions.dialogs}
@@ -178,7 +178,7 @@ const EntryRow = memo(function EntryRow({
 	const { t } = useMessages(messages);
 	// A file's or folder's ⋯ opens its actions (`onMenu`: one sheet on a phone): rename, download, delete, new folder.
 	const more =
-		entry.kind === "file" || (entry.kind === "directory" && actions.canEdit)
+		entry.kind !== "directory" || actions.canEdit || actions.canArchive
 			? {
 					label: t("fileMenu", entry.name),
 					onChoose: () => actions.onMenu(entry),

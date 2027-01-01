@@ -60,6 +60,11 @@
 	font: inherit;
 }
 
+.up[data-files-drop-over] {
+	outline: var(--semantic-dimension-border-width-focus-ring) dashed var(--semantic-color-border-information);
+	outline-offset: calc(var(--semantic-dimension-border-width-focus-ring) * -1);
+}
+
 .parent .crumbGap {
 	flex: none;
 }

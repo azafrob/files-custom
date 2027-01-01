@@ -5,10 +5,10 @@
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { FolderIcon } from "@earendil-works/pi-roam/v1/web";
 import { SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { FilesCustomPane } from "./web-plugin.ts";
 import { FilesPane as FilesPaneView } from "./files-pane.tsx";
 import { messages } from "./messages.ts";
 import { filesPaneRoute } from "./spot.ts";
+import { FilesCustomPane } from "./web-plugin.ts";
 
 export default defineFacet((_host, self) => {
 	self.contribute(SessionParts, [

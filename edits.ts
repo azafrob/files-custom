@@ -1,117 +1,164 @@
-// `FileEdits` on the server: renaming and removing files and folders of a machine from a workspace, and creating a
-// folder, for a person with Use on it there (Read alone is refused). Every path is placed first through
-// `reachablePath` (links resolved, as Files does), and only a file or a folder is renamed or removed: a folder goes
-// with all its content, never the root folder.
+// `FileEdits` on the server: renaming, moving and removing entries of a machine from a workspace, and creating a
+// folder, for a person with Use on it there (Read alone is refused), and saving entries as one .zip (`archive.ts`), for
+// Read too. An entry changed is named by its folder placed through `reachablePath` (links resolved, as Files does) and
+// its own name, never followed: renaming, moving or removing a link leaves what it leads to alone. A folder goes with
+// all its content, never the root folder.
 
 import {
 	type Context,
 	type FacetHost,
 	forbidden,
 	invalid,
+	isChordError,
+	lastName,
+	type MessageData,
 	type PiRoamPrincipal,
 	parentPath,
+	pathBelow,
+	resolvedPath,
 } from "@earendil-works/pi-roam/v1";
 import { Things } from "@earendil-works/pi-roam/v1/server";
-import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
-import { FileEdits } from "./contract.ts";
-import { reachablePath } from "@earendil-works/pi-roam/v1/server/files";
+import { MachineConnections, type MachineHost } from "@earendil-works/pi-roam/v1/server/environments";
+import { foldersNow, PlaceFoldersOf, reachablePath } from "@earendil-works/pi-roam/v1/server/files";
+import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
+import type { Tickets } from "./archive.ts";
+import { FileEdits, type ReadFailure } from "./contract.ts";
 import { admitFiles } from "./files-admission.ts";
-import { joined, must, reached } from "./machine.ts";
+import { freeTarget, joined, must, nameTaken, reached } from "./machine.ts";
 import { baseMessages, messages } from "./messages.ts";
+import { outermostOf } from "./paths.ts";
+import { relocate } from "./relocate.ts";
 
 /** Use, as `reachablePath` checks a path for it: anywhere the machine's connection reaches. */
 const USE_REACH = { kind: "use" } as const;
 
-/** Serves `FileEdits` on `host`: for a person with Use or Read on the machine in the workspace. */
-export function serveFileEdits(host: FacetHost<PiRoamPrincipal>): void {
+/** The refusals of a change for a reader with Read alone. */
+type NeedsUse = "renameNeedsUse" | "moveNeedsUse" | "deleteNeedsUse" | "createNeedsUse";
+
+/** Serves `FileEdits` on `host`, its archives kept in `tickets`. */
+export function serveFileEdits(host: FacetHost<PiRoamPrincipal>, tickets: Tickets): void {
 	host.serve(
 		FileEdits,
 		({ workspace, machine }, _principal, { access }, self) => {
 			const things = self.get(Things, {});
 			const keep = self.registry(MachineConnections);
+			const signIns = self.get(SignIns, {});
+			// Read's folders: the place's, read at each use (Use reads none).
+			const place = access === "read" ? self.get(PlaceFoldersOf, { workspace, machine }) : undefined;
 			// A change needs Use: Read alone sees the place's folders and uploads, and changes nothing.
-			const writable = (key: "renameNeedsUse" | "deleteNeedsUse" | "createNeedsUse") => {
+			const writable = (key: NeedsUse) => {
 				if (access === "read") throw forbidden(`files-custom: ${key}`, { message: messages.message(key) });
 			};
-			// The machine reached now, with full path `path` placed on it, links resolved (refused where it names nothing).
-			const place = async (path: string, ctx: Context) => {
-				const at = await reached(things, keep.value, workspace, machine, ctx);
-				return { at, path: await reachablePath(at, USE_REACH, workspace, path, ctx) };
+			const reach = (ctx: Context) => reached(things, keep.value, workspace, machine, ctx);
+			/** Entry `path` on `at`, itself: its folder with links resolved, and its name; refused for the root folder. */
+			const entryAt = async (at: MachineHost, path: string, ctx: Context) => {
+				// `..` taken away first: the last name is the entry's own.
+				const full = resolvedPath(path, "") ?? path;
+				const above = parentPath(full);
+				if (above === undefined || above === full) throw rootRefused(path);
+				const folder = await reachablePath(at, USE_REACH, workspace, above, ctx);
+				const { kind, name, path: placed } = must(await at.env.fileInfo(joined(folder, lastName(full)), ctx));
+				return { folder, name, path: placed, kind };
 			};
-			// Refused unless `path` is a regular file or a folder: links and devices are no entry to rename or remove.
-			// Answers what it is (`"file"` or `"directory"`).
-			const entryAt = async (
-				at: Awaited<ReturnType<typeof reached>>,
-				path: string,
-				ctx: Context,
-			): Promise<"file" | "directory"> => {
-				const info = must(await at.env.fileInfo(path, ctx));
-				if (info.kind !== "file" && info.kind !== "directory")
-					throw invalid("args", `files-custom: ${path} is no file or folder`, {
-						message: baseMessages.message("notFile"),
+			/** Folder `path` on `at`, links resolved; refused where it is none. */
+			const folderAt = async (at: MachineHost, path: string, ctx: Context) => {
+				const folder = await reachablePath(at, USE_REACH, workspace, path, ctx);
+				if (must(await at.env.fileInfo(folder, ctx)).kind !== "directory")
+					throw invalid("args", `files-custom: ${folder} is no folder`, {
+						message: baseMessages.message("notFolder"),
 					});
-				return info.kind;
-			};
-			// Refused for the root folder: it has no folder above it to rename it in or remove it from.
-			const rootless = (path: string) => {
-				const folder = parentPath(path);
-				if (folder === undefined || folder === path)
-					throw invalid("args", `files-custom: ${path} is the root folder`, {
-						message: messages.message("rootRefused"),
-					});
-			};
-			// The name `name` below `folder`; refused when something of that name is already there (nothing is replaced).
-			const freeTarget = async (
-				at: Awaited<ReturnType<typeof reached>>,
-				folder: string,
-				name: string,
-				ctx: Context,
-			) => {
-				const target = joined(folder, name);
-				const found = await at.env.fileInfo(target, ctx);
-				if (found.ok)
-					throw invalid("args", `files-custom: ${target} is already there`, {
-						message: messages.message("nameTaken", name),
-					});
-				if (found.error.code !== "not_found") must(found);
-				return target;
+				return folder;
 			};
 			return {
 				rename: async ({ path, name }, ctx) => {
 					writable("renameNeedsUse");
-					const { at, path: source } = await place(path, ctx);
-					await entryAt(at, source, ctx);
-					rootless(source);
-					const folder = parentPath(source)!;
-					const target = joined(folder, name);
-					if (target === source) return { path: source };
-					await freeTarget(at, folder, name, ctx);
-					must(await at.env.renameFile(source, target, ctx));
+					const at = await reach(ctx);
+					const source = await entryAt(at, path, ctx);
+					if (name === source.name) return { path: source.path };
+					const target = await freeTarget(at, source.folder, name, ctx);
+					must(await at.env.renameFile(source.path, target, ctx));
 					return { path: target };
+				},
+				move: async ({ paths, folder: named }, ctx) => {
+					writable("moveNeedsUse");
+					const at = await reach(ctx);
+					const folder = await folderAt(at, named, ctx);
+					// Everything is checked before anything moves.
+					const steps: { readonly asked: string; readonly from: string; readonly to: string }[] = [];
+					const names = new Set<string>();
+					for (const asked of outermostOf(paths)) {
+						const source = await entryAt(at, asked, ctx);
+						if (source.folder === folder) continue;
+						if (pathBelow(source.path, folder) !== undefined)
+							throw invalid("args", `files-custom: ${source.path} can't go into itself`, {
+								message: messages.message("moveInside", source.name),
+							});
+						if (names.has(source.name)) throw nameTaken(joined(folder, source.name), source.name);
+						names.add(source.name);
+						steps.push({ asked, from: source.path, to: await freeTarget(at, folder, source.name, ctx) });
+					}
+					const moved: { from: string; to: string }[] = [];
+					for (const { asked, from, to } of steps) {
+						try {
+							await relocate(at, from, to, ctx);
+						} catch (error) {
+							ctx.abortSignal?.throwIfAborted();
+							return { moved, failed: failureOf(error) };
+						}
+						moved.push({ from: asked, to });
+					}
+					return { moved };
 				},
 				remove: async ({ path }, ctx) => {
 					writable("deleteNeedsUse");
-					const { at, path: target } = await place(path, ctx);
-					const kind = await entryAt(at, target, ctx);
-					rootless(target);
+					const at = await reach(ctx);
+					const target = await entryAt(at, path, ctx);
 					// A folder goes with everything inside it.
-					must(await at.env.remove(target, { recursive: kind === "directory", force: false }, ctx));
+					must(await at.env.remove(target.path, { recursive: target.kind === "directory", force: false }, ctx));
 					return {};
 				},
 				createFolder: async ({ path, name }, ctx) => {
 					writable("createNeedsUse");
-					const { at, path: folder } = await place(path, ctx);
-					const info = must(await at.env.fileInfo(folder, ctx));
-					if (info.kind !== "directory")
-						throw invalid("args", `files-custom: ${folder} is no folder`, {
-							message: baseMessages.message("notFolder"),
-						});
-					const target = await freeTarget(at, folder, name, ctx);
+					const at = await reach(ctx);
+					const target = await freeTarget(at, await folderAt(at, path, ctx), name, ctx);
 					must(await at.env.createDir(target, { recursive: false }, ctx));
 					return { path: target };
+				},
+				archive: async ({ paths }, ctx) => {
+					// The calling sign-in, not the object's principal: one object serves every sign-in of the person.
+					const caller = ctx.principal;
+					if (caller?.kind !== "person" || caller.signIn === undefined)
+						throw forbidden("files-custom: a download needs a sign-in", {
+							message: baseMessages.message("noSignIn"),
+						});
+					const at = await reach(ctx);
+					const reaches =
+						place === undefined ? USE_REACH : ({ kind: "read", folders: await foldersNow(place, ctx) } as const);
+					const asked = outermostOf(paths);
+					// Refused here, in words, rather than by a download that fails; the route checks each again.
+					for (const path of asked) {
+						const placed = await reachablePath(at, reaches, workspace, path, ctx);
+						if (parentPath(placed) === placed) throw rootRefused(path);
+					}
+					const path = tickets.issue({ person: caller.person, workspace, machine, paths: asked });
+					return { url: (await signIns.urlToken({ signIn: caller.signIn, path }, ctx)).url };
 				},
 			};
 		},
 		{ admit: admitFiles },
 	);
+}
+
+/** The refusal of the root folder: there is no folder above it to change it in, and no end to it. */
+function rootRefused(path: string) {
+	return invalid("args", `files-custom: ${path} is the root folder`, { message: messages.message("rootRefused") });
+}
+
+/** `error`, a refusal of `must`, as a value the page words (`useFailureText`). */
+function failureOf(error: unknown): ReadFailure {
+	const details = error instanceof Error ? error.message : String(error);
+	const message = isChordError(error)
+		? (error.details as { readonly message?: MessageData } | undefined)?.message
+		: undefined;
+	return message === undefined ? { kind: "failed", details } : { kind: "failed", message, details };
 }

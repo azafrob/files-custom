@@ -14,8 +14,8 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { callerOfPrincipal } from "@earendil-works/pi-roam/v1/server";
-import type { FilesAdmitted } from "./contract.ts";
 import { placeAccess } from "@earendil-works/pi-roam/v1/server/files";
+import type { FilesAdmitted } from "./contract.ts";
 
 /** The admission of `FileEdits`: a person, with their access (see the file's head). */
 export function admitFiles(

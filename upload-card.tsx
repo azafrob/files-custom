@@ -1,8 +1,8 @@
-// One upload as a file card (`FileCard`, Max's spec) under the folder it goes to.
+// One upload, a file's or a whole folder's, as a file card (`FileCard`, Max's spec) under the folder it goes to.
 
 import { Button, FileCard, IconButton, Meter } from "@earendil-works/elanor-react";
-import { CloseIcon, RefreshIcon, UploadFileIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { baseMessages as messages } from "./messages.ts";
+import { CloseIcon, FolderIcon, RefreshIcon, UploadFileIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { messages as customMessages, baseMessages as messages } from "./messages.ts";
 import styles from "./upload-card.module.css";
 import type { Upload, UploadState } from "./uploads.ts";
 
@@ -22,25 +22,42 @@ export function UploadCard({
 	onCancel,
 }: { readonly upload: Upload; readonly state: UploadState } & UploadActions) {
 	const { t } = useMessages(messages);
-	const { id, name, size } = upload;
-	const sent = state.kind === "sending" ? Math.min(state.sent, size) : 0;
+	const { t: own } = useMessages(customMessages);
+	const { id, kind, name, size } = upload;
+	const progress =
+		state.kind === "sending"
+			? { value: Math.min(state.sent, size), max: size }
+			: state.kind === "sending-folder"
+				? { value: state.done, max: state.total }
+				: undefined;
+	const sentence = kind === "folder" && (state.kind === "asking" || state.kind === "failed");
+	const words = () => {
+		switch (state.kind) {
+			case "failed":
+				return state.error;
+			case "asking":
+				return state.count === undefined ? t("replaceShort") : own("folderExisting", state.count);
+			case "sending":
+				return t("sentOf", Math.min(state.sent, size), size);
+			case "sending-folder":
+				return own("folderProgress", state.done, state.total);
+			case "checking":
+				return kind === "folder" ? t("loading") : t("size", size);
+		}
+	};
 	return (
-		<FileCard.Root className={styles.card} data-files-upload-row={name} data-files-upload-state={state.kind}>
-			<FileCard.Icon>
-				<UploadFileIcon />
-			</FileCard.Icon>
+		<FileCard.Root
+			className={sentence ? `${styles.card} ${styles.sentence}` : styles.card}
+			data-files-upload-row={name}
+			data-files-upload-state={state.kind}
+		>
+			<FileCard.Icon>{kind === "folder" ? <FolderIcon /> : <UploadFileIcon />}</FileCard.Icon>
 			<FileCard.Title className={styles.title}>{name}</FileCard.Title>
 			<FileCard.Description
 				className={state.kind === "failed" ? styles.error : state.kind === "asking" ? styles.question : undefined}
 				role={state.kind === "failed" ? "alert" : undefined}
 			>
-				{state.kind === "failed"
-					? state.error
-					: state.kind === "asking"
-						? t("replaceShort")
-						: state.kind === "sending"
-							? t("sentOf", sent, size)
-							: t("size", size)}
+				{words()}
 			</FileCard.Description>
 			<FileCard.Actions className={styles.actions}>
 				{state.kind === "asking" ? (
@@ -68,12 +85,12 @@ export function UploadCard({
 					<CloseIcon />
 				</IconButton>
 			</FileCard.Actions>
-			{state.kind === "sending" ? (
+			{progress !== undefined ? (
 				<Meter.Root
 					aria-label={t("uploadProgress", name)}
 					className={styles.progress}
-					max={Math.max(size, 1)}
-					value={sent}
+					max={Math.max(progress.max, 1)}
+					value={progress.value}
 				>
 					<Meter.Track>
 						<Meter.Indicator />

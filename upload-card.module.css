@@ -60,6 +60,29 @@
 	}
 }
 
+/* A folder's question or failure is a sentence with its count: under the name, over as many lines as it takes, whatever
+   the pane's width. */
+.card.sentence {
+	grid-template-rows: auto auto;
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+}
+
+.sentence .title {
+	grid-column: 2 / 4;
+	margin-block-start: 0;
+}
+
+.sentence .question,
+.sentence .error {
+	grid-area: 2 / 2 / 3 / 4;
+	margin-inline-start: 0;
+	white-space: normal;
+}
+
+.card.sentence .actions {
+	grid-row: 1 / 3;
+}
+
 .progress {
 	grid-column: 1 / -1;
 	padding-block-end: var(--semantic-dimension-space-padding-small);

@@ -8,9 +8,9 @@ import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { type Hold, type PlainAccess, useHeldEach, usePageSlot, useScreenId } from "@earendil-works/pi-roam/v1/web";
 import { createContext, useContext, useMemo, useState } from "react";
 import { type FolderEntry, FolderListing } from "./contract.ts";
-import { FilesCustomPane } from "./web-plugin.ts";
 import { useFailureText } from "./failure-text.ts";
 import { ShowHidden } from "./hidden-files.tsx";
+import { FilesCustomPane } from "./web-plugin.ts";
 
 /** What a listing reads: its entries and how its read stands, in its hold's first answer. */
 const READ = ["entries", "status"] as const;

@@ -4,6 +4,7 @@ import { Button, IconButton } from "@earendil-works/elanor-react";
 import { pathBelow, pathOf, pathParts } from "@earendil-works/pi-roam/v1";
 import { ChevronRightIcon, FolderOpenIcon, Menu, useMessages, usePopup } from "@earendil-works/pi-roam/v1/web";
 import styles from "./crumbs.module.css";
+import type { Drops } from "./drops.ts";
 import { baseMessages as messages } from "./messages.ts";
 
 /** How the home reads. */
@@ -52,17 +53,23 @@ export function Crumbs({
 /**
  * The pane's one-line path. The parent stays in the menu even when there's room for its shortcut. Below the home the
  * parents go on above `~` to the root, so the home has a way up too. With `top` (a folder holding `folder`: the
- * farthest up the reader may go) neither offers a folder above it.
+ * farthest up the reader may go) neither offers a folder above it. With `drops`, entries dragged from the pane move into
+ * the parent when dropped on its shortcut.
  */
 export function PaneCrumbs({
 	folder,
 	home,
 	top,
+	drops,
+	over,
 	onGo,
 }: {
 	readonly folder: string;
 	readonly home: string;
 	readonly top?: string | undefined;
+	readonly drops?: Drops | undefined;
+	/** The folder a drop would go to now. */
+	readonly over?: string | undefined;
 	readonly onGo: (folder: string) => void;
 }) {
 	const all = [...stepsAbove(folder, home), ...stepsOf(folder, home)];
@@ -85,8 +92,13 @@ export function PaneCrumbs({
 						<Button
 							className={styles.up}
 							data-files-crumb={parent.path}
+							data-files-drop-over={over === parent.path ? "" : undefined}
 							hierarchy="tertiary"
 							onClick={() => onGo(parent.path)}
+							// Moves only: an upload's card has no place in the tree above its root.
+							onDragLeave={drops?.onDragLeave}
+							onDragOver={(event) => drops?.onDragOver(event, parent.path, "moves")}
+							onDrop={(event) => drops?.onDrop(event, parent.path, "moves")}
 							title={parent.path}
 						>
 							<span className={styles.name}>{parent.name}</span>

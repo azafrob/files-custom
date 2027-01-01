@@ -56,6 +56,30 @@
 	background: var(--semantic-color-background-fill-ghost-neutral-hover);
 }
 
+/* A row of the selection. */
+.folderRow[aria-selected="true"] {
+	background: var(--semantic-color-background-fill-secondary-information);
+}
+
+/* The selection's bar, over the rows' end at the bottom of what scrolls. */
+.selection {
+	position: sticky;
+	inset-block-end: 0;
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	background: var(--semantic-color-background-canvas);
+	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+}
+
+.selected {
+	flex: 1;
+	min-inline-size: 0;
+}
+
 /* A row's name gives way to its menu, shown while the row is hovered or holds the focus; it fills the row so every
  * row's menu sits at the end, files and folders alike. */
 .treeName {

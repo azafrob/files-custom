@@ -3,21 +3,21 @@
 // reads it once while shown and again after an upload landed in it), folders expanding in place (an expand holds that
 // folder's listing; a collapse lets go of it and of every folder below it), More a row of its own widening a folder's
 // list. The open file is the tree's current row. A double-click on a file or a link opens it kept (`onKeep`). A file
-// or a link a tap opens (`onOpen`: the pane opens it where it
-// leads); a folder a tap expands. Each entry's row drags as a mention of it (`FileMention`, labelled by its name, a
-// folder's ending in a slash; its full path as the drag's text): dropped on a conversation's view it goes into the
-// composer as its chip (`AttachDrop`). Each folder row has a menu (`FolderMenu`): "Upload here…" where the reader may
-// upload (`Sending`), "New folder…" and, for a reader with Use, "Rename…" and "Delete…" of the folder, and takes files
-// dropped from the device (it highlights while they are over it); files dropped on the tree's free space go to its
-// root. An upload's card stands first under its folder (the root's first in the tree) until it landed. The tree's rows
-// are made of the listings and the uploads under way (grouped by folder once per change), never of how an upload
-// stands: a byte sent renders its card alone (`UploadStates`), not the tree. A failed listing is a row saying why; a
-// tap on it reads the folder again (`refresh`).
+// or a link a tap opens (`onOpen`: the pane opens it where it leads); a folder a tap expands; with Ctrl, Cmd or Shift a
+// click selects instead (`selection.tsx`), its bar below the rows.
+// Drags (`drops.ts`): a row drags its entry, or the whole selection when it is in it, as mentions (dropped on a
+// conversation's view they go into the composer as chips, `AttachDrop`) that move when dropped in the tree. Every row
+// takes a drop for the folder it is in, a folder's row for itself, and the tree's free space for its root: files and
+// folders from the device upload there, the pane's own entries move there. The folder a drop would go to highlights; a
+// closed one opens when the drag stays over it.
+// Each folder row has a menu (`FolderMenu`): "Upload here…" where the reader may upload (`Sending`), "New folder…",
+// "Rename…" and "Delete…" for a reader with Use, and "Download as .zip". An upload's card stands first under its folder
+// (the root's first in the tree) until it landed. The tree's rows are made of the listings and the uploads under way
+// (grouped by folder once per change), never of how an upload stands: a byte sent renders its card alone
+// (`UploadStates`), not the tree. A failed listing is a row saying why; a tap on it reads the folder again (`refresh`).
 
 import { FileTree, IconButton, type IconButtonDensity, Text } from "@earendil-works/elanor-react";
-import { appendedPath, pathBelow, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
-import { mentionPart } from "@earendil-works/pi-roam/v1/mentions";
+import { appendedPath, parentPath, pathBelow } from "@earendil-works/pi-roam/v1";
 import {
 	DeleteIcon,
 	EditIcon,
@@ -30,20 +30,33 @@ import {
 	useMessages,
 	usePopup,
 } from "@earendil-works/pi-roam/v1/web";
-import { dragMentions } from "@earendil-works/pi-roam/v1/web/mentions";
-import { createContext, type DragEvent, type ReactNode, use, useCallback, useMemo, useState } from "react";
+import {
+	createContext,
+	type DragEvent,
+	type KeyboardEvent,
+	type MouseEvent,
+	memo,
+	type ReactNode,
+	use,
+	useCallback,
+	useEffect,
+	useMemo,
+} from "react";
 import type { FileEntry } from "./contract.ts";
+import type { Drops } from "./drops.ts";
 import {
 	ActionNotice,
+	DownloadZipItem,
 	type FileActions,
 	type FileActionsState,
 	FileMenu,
+	MoveToItem,
 	NewFolderItem,
 } from "./file-actions.tsx";
-import { FileMention } from "./file-mention.ts";
 import styles from "./files.module.css";
 import type { ListingCalls, Shown } from "./folders.ts";
-import { baseMessages as messages, messages as customMessages } from "./messages.ts";
+import { messages as customMessages, baseMessages as messages } from "./messages.ts";
+import { type Selection, SelectionBar, selects, useSelection } from "./selection.tsx";
 import { type UploadActions, UploadCard } from "./upload-card.tsx";
 import type { Sending, Upload, UploadState } from "./uploads.ts";
 
@@ -63,33 +76,35 @@ type TreeNode =
 			readonly folder: string;
 			readonly calls: ListingCalls;
 	  }
-	| { readonly kind: "loading"; readonly id: string; readonly name: string }
+	| { readonly kind: "loading"; readonly id: string; readonly name: string; readonly folder: string }
 	| {
 			readonly kind: "failed";
 			readonly id: string;
 			readonly name: string;
+			readonly folder: string;
 			readonly text: string;
 			/** Reads the folder again; none where that can't help (the reader kept out). */
 			readonly calls: ListingCalls | undefined;
 	  }
 	| { readonly kind: "upload"; readonly id: string; readonly name: string; readonly upload: Upload };
 
-/** The tree rooted at folder `root` of machine `machine` from `workspace` (see the file's head). */
+/** How long a drag stays over a closed folder before it opens. */
+const OPEN_AFTER_MS = 700;
+
+/** The tree rooted at folder `root` (see the file's head). */
 export function FilesTree({
-	workspace,
-	machine,
 	root,
 	sending,
 	expanded,
 	current,
 	shown,
 	fileActions,
+	drops,
+	over,
 	onExpanded,
 	onOpen,
 	onKeep,
 }: {
-	readonly workspace: WorkspaceId;
-	readonly machine: MachineId;
 	readonly root: string;
 	/** None: nothing uploads here (no folder drop, no "Upload here…"). */
 	readonly sending: Sending | undefined;
@@ -98,15 +113,17 @@ export function FilesTree({
 	readonly current: string | undefined;
 	/** The folders shown, as the pane holds their listings: the root, then each expanded folder below it. */
 	readonly shown: readonly Shown[];
-	/** The rows' "…" menus' actions, the sheets and a refused download's words. */
+	/** The actions on entries, the sheets and a refused one's words. */
 	readonly fileActions: FileActionsState;
+	/** The rows' drags, and what a drop on a folder does. */
+	readonly drops: Drops;
+	/** The folder a drop would go to now. */
+	readonly over: string | undefined;
 	readonly onExpanded: (expanded: readonly string[]) => void;
 	readonly onOpen: (entry: FileEntry) => void;
 	readonly onKeep: (entry: FileEntry) => void;
 }) {
 	const { t } = useMessages(messages);
-	// The folder files are dragged over (`null`: none).
-	const [over, setOver] = useState<string | null>(null);
 	const uploads = sending?.uploads;
 	const placed = uploads?.uploads ?? NO_UPLOADS;
 	const byPlace = useMemo(() => byFolder(placed), [placed]);
@@ -124,59 +141,54 @@ export function FilesTree({
 				: { onCancel: cancel, onReplace: replace, onRetry: again },
 		[cancel, replace, again],
 	);
-	const onFiles = sending?.onFiles;
+	const rows = useMemo(() => entriesOf(items, new Set(expanded)), [items, expanded]);
+	const selection = useSelection(rows);
 	const onUpload = sending?.onUpload;
 	const expand = useCallback(
 		(next: string[]) => onExpanded(next.filter((path) => reached(root, path, next))),
 		[root, onExpanded],
 	);
-	const dropped = useCallback(
-		(folder: string) => (event: DragEvent) => {
-			if (onFiles === undefined || !hasFiles(event)) return;
-			event.preventDefault();
-			event.stopPropagation();
-			setOver(null);
-			onFiles([...event.dataTransfer.files], folder);
-		},
-		[onFiles],
-	);
-	const dragging = useCallback(
-		(folder: string) => (event: DragEvent) => {
-			// Nowhere to upload: the drag isn't taken, so the browser offers no drop.
-			if (onFiles === undefined || !hasFiles(event)) return;
-			event.preventDefault();
-			event.stopPropagation();
-			event.dataTransfer.dropEffect = "copy";
-			setOver(folder);
-		},
-		[onFiles],
-	);
-	const drag = useCallback(
-		(entry: FileEntry) => (event: DragEvent) => {
-			const label = entry.kind === "directory" ? `${entry.name}/` : entry.name;
-			const mention = mentionPart(FileMention, { machine, path: entry.path }, label);
-			dragMentions(event.dataTransfer, { from: workspace, mentions: [mention] }, entry.path);
-		},
-		[workspace, machine],
-	);
-	// One function while nothing a row draws with changes: the tree renders only the rows whose node changed.
+	// A closed folder a drag stays over opens, so what is below it can be reached.
+	const closed = over !== undefined && !expanded.includes(over) && rows.some(({ path }) => path === over);
+	useEffect(() => {
+		if (!closed) return;
+		const opening = setTimeout(() => expand([...expanded, over!]), OPEN_AFTER_MS);
+		return () => clearTimeout(opening);
+	}, [closed, over, expanded, expand]);
+	const { paths, click, around, all, clear } = selection;
+	// The tree draws every row's shell again when the selection or a drag's folder changes, the row itself (`Row`, a
+	// memo) only where its own part of it did.
 	const row = useCallback(
 		({ node }: { readonly node: TreeNode }) => (
 			<Row
 				actions={actions}
+				around={around}
+				drops={drops}
 				fileActions={fileActions.actions}
 				node={node}
-				onDragOver={dragging}
-				onDragStart={drag}
-				onDrop={dropped}
 				onKeep={onKeep}
 				onOpen={onOpen}
+				onSelect={click}
 				onUpload={onUpload}
-				over={over}
+				over={over === node.id}
+				selected={paths.has(node.id)}
 			/>
 		),
-		[actions, fileActions.actions, dragging, drag, dropped, onOpen, onKeep, onUpload, over],
+		[actions, fileActions.actions, drops, around, click, onOpen, onKeep, onUpload, over, paths],
 	);
+	const { onDelete } = fileActions.actions;
+	const onKeyDown = (event: KeyboardEvent) => {
+		// Keys on a row only: a sheet or a menu opened from the tree is inside it for React, not in the page.
+		if (!(event.target instanceof Element) || event.target.closest('[role="treeitem"]') !== event.target) return;
+		const chord = event.ctrlKey || event.metaKey;
+		if (chord && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a") all();
+		else if (selection.entries.length === 0 || chord || event.altKey) return;
+		else if (event.key === "Escape") clear();
+		else if (event.key === "Delete") onDelete(selection.entries);
+		else return;
+		event.preventDefault();
+		event.stopPropagation();
+	};
 	const rootView = shown[0]?.view;
 	return (
 		<section
@@ -185,20 +197,19 @@ export function FilesTree({
 			data-files-drop=""
 			data-files-drop-over={over === root ? "" : undefined}
 			data-files-rows=""
-			onDragLeave={(event) => {
-				// Leaving the tree itself, not a row inside it.
-				if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(null);
-			}}
-			onDragOver={dragging(root)}
-			onDrop={dropped(root)}
+			onDragLeave={drops.onDragLeave}
+			onDragOver={(event) => drops.onDragOver(event, root)}
+			onDrop={(event) => drops.onDrop(event, root)}
+			onKeyDown={onKeyDown}
 		>
-			<ActionNotice text={fileActions.notice} />
+			<ActionNotice state={fileActions} />
 			{rootView?.kind === "listed" && rootView.rows.length === 0 ? (
 				<Text className={styles.faded}>{t("empty")}</Text>
 			) : null}
 			<UploadStates value={uploads?.states ?? NO_STATES}>
 				<FileTree.Root
 					aria-label={root}
+					aria-multiselectable
 					currentId={current ?? null}
 					expanded={expanded}
 					items={items}
@@ -207,6 +218,7 @@ export function FilesTree({
 					{row}
 				</FileTree.Root>
 			</UploadStates>
+			<SelectionBar actions={fileActions.actions} selection={selection} />
 			{fileActions.dialogs}
 		</section>
 	);
@@ -221,9 +233,26 @@ const NO_UPLOADS: readonly Upload[] = [];
 /** No upload's state (a reader who may not upload). */
 const NO_STATES: ReadonlyMap<number, UploadState> = new Map();
 
-/** Whether a drag carries files from the device. */
-function hasFiles(event: DragEvent): boolean {
-	return event.dataTransfer.types.includes("Files");
+/** The entries among `nodes` that show with the folders `expanded` open, in order. */
+function entriesOf(nodes: readonly TreeNode[], expanded: ReadonlySet<string>): readonly FileEntry[] {
+	return nodes.flatMap((node) => {
+		if (node.kind !== "entry") return [];
+		const below = node.children !== undefined && expanded.has(node.id) ? entriesOf(node.children, expanded) : [];
+		return [node.entry, ...below];
+	});
+}
+
+/** The folder a drop on `node`'s row goes to: a folder itself, else the one it is in. */
+function folderOf(node: TreeNode): string {
+	switch (node.kind) {
+		case "entry":
+			// A listed entry's path is full, as its machine spells it.
+			return node.entry.kind === "directory" ? node.entry.path : parentPath(node.entry.path)!;
+		case "upload":
+			return node.upload.folder;
+		default:
+			return node.folder;
+	}
 }
 
 /** The folders the tree shows: its root, then each expanded folder below it whose folders above it are expanded. */
@@ -276,11 +305,11 @@ function childrenOf(
 	if (view === undefined) return uploads;
 	switch (view.kind) {
 		case "loading":
-			return [...uploads, { kind: "loading", id: `loading:${folder}`, name: loading }];
+			return [...uploads, { kind: "loading", id: `loading:${folder}`, name: loading, folder }];
 		case "failed":
 			return [
 				...uploads,
-				{ kind: "failed", id: `failed:${folder}`, name: folder, text: view.text, calls: view.calls },
+				{ kind: "failed", id: `failed:${folder}`, name: folder, folder, text: view.text, calls: view.calls },
 			];
 		case "listed": {
 			const { rows, more: goesOn, calls } = view;
@@ -302,68 +331,75 @@ function childrenOf(
 }
 
 /** One row of the tree (see `TreeNode`). */
-function Row({
+const Row = memo(function Row({
 	node,
 	over,
+	selected,
 	actions,
 	fileActions,
+	drops,
+	around,
+	onSelect,
 	onOpen,
 	onKeep,
 	onUpload,
-	onDragStart,
-	onDragOver,
-	onDrop,
 }: {
 	readonly node: TreeNode;
-	readonly over: string | null;
+	/** Whether a drop now would go to this row's folder. */
+	readonly over: boolean;
+	readonly selected: boolean;
 	/** None: no upload shows (a reader who may not upload). */
 	readonly actions: UploadActions | undefined;
-	/** The per-file "…" menu's actions (rename, download, delete). */
+	/** The "…" menus' actions (rename, download, delete, new folder). */
 	readonly fileActions: FileActions;
+	readonly drops: Drops;
+	readonly around: Selection["around"];
+	readonly onSelect: Selection["click"];
 	readonly onOpen: (entry: FileEntry) => void;
 	readonly onKeep: (entry: FileEntry) => void;
-	/** None: no folder menu (it holds "Upload here…" alone). */
+	/** None: nothing uploads here. */
 	readonly onUpload: ((folder: string) => void) | undefined;
-	/** Puts the entry's mention on a drag starting from its row. */
-	readonly onDragStart: (entry: FileEntry) => (event: DragEvent) => void;
-	readonly onDragOver: (folder: string) => (event: DragEvent) => void;
-	readonly onDrop: (folder: string) => (event: DragEvent) => void;
 }) {
+	const folder = folderOf(node);
+	const target = {
+		onDragOver: (event: DragEvent) => drops.onDragOver(event, folder),
+		onDrop: (event: DragEvent) => drops.onDrop(event, folder),
+	};
 	switch (node.kind) {
 		case "entry": {
 			const { entry } = node;
-			if (entry.kind !== "directory")
-				return (
-					<FileTree.Item
-						className={entry.kind === "file" ? styles.folderRow : undefined}
-						data-files-entry={entry.name}
-						draggable
-						onClick={() => onOpen(entry)}
-						onDoubleClick={() => onKeep(entry)}
-						onDragStart={onDragStart(entry)}
-					>
-						<FileTree.ItemIcon>{entry.kind === "symlink" ? <LinkIcon /> : undefined}</FileTree.ItemIcon>
-						<FileTree.ItemLabel className={styles.treeName}>{entry.name}</FileTree.ItemLabel>
-						{entry.kind === "file" ? <FileMenu actions={fileActions} entry={entry} /> : null}
-					</FileTree.Item>
-				);
+			const isFolder = entry.kind === "directory";
+			const onClick = (event: MouseEvent) => {
+				onSelect(entry, event);
+				// A click that selects neither opens a file nor (the tree's own, unless prevented) expands a folder.
+				if (selects(event)) event.preventDefault();
+				else if (!isFolder) onOpen(entry);
+			};
 			return (
 				<FileTree.Item
+					aria-selected={selected}
 					className={styles.folderRow}
-					data-files-drop-over={over === entry.path ? "" : undefined}
+					data-files-drop-over={over && isFolder ? "" : undefined}
 					data-files-entry={entry.name}
 					draggable
-					onDragOver={onDragOver(entry.path)}
-					onDragStart={onDragStart(entry)}
-					onDrop={onDrop(entry.path)}
+					onClick={onClick}
+					onDoubleClick={isFolder ? undefined : (event) => (selects(event) ? undefined : onKeep(entry))}
+					onDragEnd={drops.onDragEnd}
+					onDragStart={(event) => drops.onDragStart(event, around(entry))}
+					{...target}
 				>
-					<FileTree.ItemIcon />
+					<FileTree.ItemIcon>{entry.kind === "symlink" ? <LinkIcon /> : undefined}</FileTree.ItemIcon>
 					<FileTree.ItemLabel className={styles.treeName}>{entry.name}</FileTree.ItemLabel>
-					{onUpload === undefined && !fileActions.canEdit ? null : (
+					{!isFolder ? (
+						<FileMenu actions={fileActions} entry={entry} />
+					) : onUpload === undefined && !fileActions.canEdit && !fileActions.canArchive ? null : (
 						<FolderMenu
 							folder={entry.path}
 							name={entry.name}
-							onDelete={fileActions.canEdit ? () => fileActions.onDelete(entry) : undefined}
+							onDelete={fileActions.canEdit ? () => fileActions.onDelete([entry]) : undefined}
+							onDownload={fileActions.canArchive ? fileActions.onDownload : undefined}
+							onMoveTo={fileActions.canEdit ? fileActions.onMoveTo : undefined}
+							entry={entry}
 							onNewFolder={fileActions.canEdit ? fileActions.onNewFolder : undefined}
 							onRename={fileActions.canEdit ? () => fileActions.onRename(entry) : undefined}
 							onUpload={onUpload}
@@ -373,10 +409,10 @@ function Row({
 			);
 		}
 		case "more":
-			return <MoreRow calls={node.calls} folder={node.folder} />;
+			return <MoreRow calls={node.calls} folder={node.folder} target={target} />;
 		case "loading":
 			return (
-				<FileTree.Item aria-busy data-files-loading="">
+				<FileTree.Item aria-busy data-files-loading="" {...target}>
 					<FileTree.ItemIcon>
 						<span />
 					</FileTree.ItemIcon>
@@ -384,11 +420,11 @@ function Row({
 				</FileTree.Item>
 			);
 		case "failed":
-			return <FailedRow calls={node.calls} text={node.text} />;
+			return <FailedRow calls={node.calls} target={target} text={node.text} />;
 		case "upload":
 			if (actions === undefined) return null;
 			return (
-				<FileTree.Item className={styles.uploadRow}>
+				<FileTree.Item className={styles.uploadRow} {...target}>
 					<FileTree.ItemIcon>
 						<span />
 					</FileTree.ItemIcon>
@@ -396,18 +432,33 @@ function Row({
 				</FileTree.Item>
 			);
 	}
-}
+});
+
+/** What makes a row a drop's target. */
+type DropTarget = {
+	readonly onDragOver: (event: DragEvent) => void;
+	readonly onDrop: (event: DragEvent) => void;
+};
 
 /**
  * A folder whose listing failed: its words, and Retry where the listing can be asked again (its own calls: two folders
  * retried one after the other each ask; a Retry's refusal shows in its row).
  */
-function FailedRow({ calls, text }: { readonly calls: ListingCalls | undefined; readonly text: string }) {
+function FailedRow({
+	calls,
+	text,
+	target,
+}: {
+	readonly calls: ListingCalls | undefined;
+	readonly text: string;
+	readonly target: DropTarget;
+}) {
 	const { t } = useMessages(messages);
 	const action = useAction(calls);
 	return (
 		<FileTree.Item
 			data-files-failed=""
+			{...target}
 			onClick={calls === undefined ? undefined : () => void action.run((ctx) => calls.refresh({}, ctx))}
 		>
 			<FileTree.ItemIcon>
@@ -421,7 +472,15 @@ function FailedRow({ calls, text }: { readonly calls: ListingCalls | undefined; 
 }
 
 /** A folder's More: widens its list by a page (pending while the call is out). */
-function MoreRow({ folder, calls }: { readonly folder: string; readonly calls: ListingCalls }) {
+function MoreRow({
+	folder,
+	calls,
+	target,
+}: {
+	readonly folder: string;
+	readonly calls: ListingCalls;
+	readonly target: DropTarget;
+}) {
 	const { t } = useMessages(messages);
 	const action = useAction(calls);
 	const { pending } = action;
@@ -429,6 +488,7 @@ function MoreRow({ folder, calls }: { readonly folder: string; readonly calls: L
 		<FileTree.Item
 			aria-disabled={pending || undefined}
 			data-files-more={folder}
+			{...target}
 			// One page at a time: a press while one is out is busy (it would ask for the page after it too).
 			onClick={() => void action.run((ctx) => calls.more({}, ctx))}
 		>
@@ -450,8 +510,8 @@ function UploadRow({ upload, actions }: { readonly upload: Upload; readonly acti
 
 /**
  * A folder's menu: "Upload here…" (the device's file picker, its files going into `folder`; none without `onUpload`),
- * "New folder…" (none without `onNewFolder`), "Rename…" and "Delete…" of the folder itself (none without their
- * `onRename` and `onDelete`), then `children`, the pane's own items (its head's: back to the working folder, hidden
+ * "New folder…" (none without `onNewFolder`), "Rename…", "Move to…", "Download as .zip" and "Delete…" of the folder itself (none
+ * without their `onRename`, `onMoveTo`, `onDownload` and `onDelete`), then `children`, the pane's own items (its head's: back to the working folder, hidden
  * entries shown or not).
  */
 export function FolderMenu({
@@ -461,6 +521,9 @@ export function FolderMenu({
 	onUpload,
 	onNewFolder,
 	onRename,
+	entry,
+	onMoveTo,
+	onDownload,
 	onDelete,
 	children,
 }: {
@@ -470,6 +533,10 @@ export function FolderMenu({
 	readonly onUpload?: ((folder: string) => void) | undefined;
 	readonly onNewFolder?: ((folder: string) => void) | undefined;
 	readonly onRename?: (() => void) | undefined;
+	/** The folder as its row lists it, for "Move to…"; none at the crumbs, whose folder stays where it is. */
+	readonly entry?: FileEntry | undefined;
+	readonly onMoveTo?: FileActions["onMoveTo"] | undefined;
+	readonly onDownload?: FileActions["onDownload"] | undefined;
 	readonly onDelete?: (() => void) | undefined;
 	readonly children?: ReactNode;
 }) {
@@ -517,24 +584,18 @@ export function FolderMenu({
 								{t("uploadHere")}
 							</Menu.Item>
 						)}
-						{onNewFolder === undefined ? null : (
-							<NewFolderItem folder={folder} onNewFolder={onNewFolder} />
-						)}
+						{onNewFolder === undefined ? null : <NewFolderItem folder={folder} onNewFolder={onNewFolder} />}
 						{onRename === undefined ? null : (
-							<Menu.Item
-								data-files-custom-rename-folder={folder}
-								icon={<EditIcon />}
-								onClick={onRename}
-							>
+							<Menu.Item data-files-custom-rename-folder={folder} icon={<EditIcon />} onClick={onRename}>
 								{own("rename")}
 							</Menu.Item>
 						)}
+						{entry === undefined || onMoveTo === undefined ? null : (
+							<MoveToItem entry={entry} onMoveTo={onMoveTo} />
+						)}
+						{onDownload === undefined ? null : <DownloadZipItem folder={folder} onDownload={onDownload} />}
 						{onDelete === undefined ? null : (
-							<Menu.Item
-								data-files-custom-delete-folder={folder}
-								icon={<DeleteIcon />}
-								onClick={onDelete}
-							>
+							<Menu.Item data-files-custom-delete-folder={folder} icon={<DeleteIcon />} onClick={onDelete}>
 								{own("delete")}
 							</Menu.Item>
 						)}

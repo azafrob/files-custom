@@ -6,7 +6,7 @@ import { appendedPath, type Context, invalid, type Reference, type WorkspaceId }
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import type { FileError, Result, Things } from "@earendil-works/pi-roam/v1/server";
 import { type MachineHost, type MachineKeep, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
-import { baseMessages } from "./messages.ts";
+import { baseMessages, messages } from "./messages.ts";
 
 /**
  * Machine `machine`'s host as the server reaches it in `workspace` now (through the keeper, `keep`); refused when it
@@ -43,6 +43,21 @@ export function joined(folder: string, relative: string): string {
 export function must<T>(result: Result<T, FileError>): T {
 	if (result.ok) return result.value;
 	throw refusalOf(result.error);
+}
+
+/** The path of `name` in placed folder `folder`; refused when something of that name is there (nothing is replaced). */
+export async function freeTarget(at: MachineHost, folder: string, name: string, context: Context): Promise<string> {
+	const target = joined(folder, name);
+	const found = await at.env.fileInfo(target, context);
+	if (found.ok) throw nameTaken(target, name);
+	// Only the machine's not-found says the name is free.
+	if (found.error.code !== "not_found") must(found);
+	return target;
+}
+
+/** The refusal of a name something else has. */
+export function nameTaken(path: string, name: string) {
+	return invalid("args", `files-custom: ${path} is already there`, { message: messages.message("nameTaken", name) });
 }
 
 /** The refusal of a machine that can't be reached (`error`: why its connect failed). */
